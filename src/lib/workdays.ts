@@ -1,4 +1,23 @@
 /**
+ * Hệ số ngày công theo thứ, index 0=CN … 6=T7. Mặc định: T2–T6 = 1, T7 = 0.5, CN = 0.
+ * NV có thể có hệ số riêng (employees.workday_weights) — vd NV làm thêm cuối tuần.
+ */
+export type WeekdayWeights = number[];
+export const DEFAULT_WEEKDAY_WEIGHTS: WeekdayWeights = [0, 1, 1, 1, 1, 1, 0.5];
+
+/** Hệ số ngày công riêng của NV cho tháng monthStr; null = dùng mặc định. */
+export function workdayWeightsForMonth(
+  emp: { workday_weights?: number[] | null; workday_weights_from_month?: string | null },
+  monthStr: string,
+): WeekdayWeights | null {
+  const w = emp.workday_weights;
+  if (!Array.isArray(w) || w.length !== 7) return null;
+  const from = emp.workday_weights_from_month;
+  if (from && monthStr < from) return null;
+  return w.map((x) => Number(x) || 0);
+}
+
+/**
  * Đếm ngày làm việc trong tháng để tính lương theo ngày (dayRate = salary / workdays):
  *  - Thứ 2 → Thứ 6: 1 ngày
  *  - Thứ 7: 0.5 ngày (NV làm online sáng T7, không chấm công nhưng vẫn tính lương)
@@ -6,27 +25,32 @@
  *
  * Vd tháng 4/2026: 22 ngày T2-T6 + 4 thứ 7 × 0.5 = 24.
  */
-export function countWorkdaysInMonth(year: number, month: number): number {
+export function countWorkdaysInMonth(year: number, month: number, weights?: WeekdayWeights | null): number {
   // month 1-12
+  const w = weights ?? DEFAULT_WEEKDAY_WEIGHTS;
   const daysInMonth = new Date(year, month, 0).getDate();
   let workdays = 0;
   for (let d = 1; d <= daysInMonth; d++) {
     const dow = new Date(year, month - 1, d).getDay(); // 0=Sun, 1=Mon, ..., 6=Sat
-    if (dow >= 1 && dow <= 5) workdays += 1;
-    else if (dow === 6) workdays += 0.5;
+    workdays += w[dow] ?? 0;
   }
   return workdays;
 }
 
 /**
  * Liệt kê các ngày YÊU CẦU NV có mặt ở văn phòng để check-in (dùng tính vắng
- * không phép). Chỉ T2-T6. T7 làm online ở nhà → không cần check-in → không
- * tính là vắng. CN nghỉ.
+ * không phép). Mặc định chỉ T2-T6. T7 làm online ở nhà → không cần check-in →
+ * không tính là vắng. CN nghỉ. NV có hệ số riêng → mọi ngày có hệ số > 0.
  *
- * value luôn = 1 (giữ field cho tương thích với snapshot cũ — snapshot trước
- * tháng 5/2026 có thể có dayValue 0.5 cho T7).
+ * value = 1 (mặc định) hoặc hệ số riêng của NV (weights). Snapshot trước
+ * tháng 5/2026 có thể có dayValue 0.5 cho T7.
  */
-export function listWorkingDaysInMonth(year: number, month: number, todayVN?: Date): { date: string; value: number }[] {
+export function listWorkingDaysInMonth(
+  year: number,
+  month: number,
+  todayVN?: Date,
+  weights?: WeekdayWeights | null,
+): { date: string; value: number }[] {
   const result: { date: string; value: number }[] = [];
   const daysInMonth = new Date(year, month, 0).getDate();
   const today = todayVN ?? new Date();
@@ -39,9 +63,12 @@ export function listWorkingDaysInMonth(year: number, month: number, todayVN?: Da
   // Chỉ tính ngày đã qua (hôm nay chưa kết thúc, không tính)
   for (let d = 1; d <= lastDay; d++) {
     const dow = new Date(year, month - 1, d).getDay();
-    if (dow === 0 || dow === 6) continue; // CN nghỉ + T7 làm online (không yêu cầu check-in)
+    // Mặc định: CN nghỉ + T7 làm online (không yêu cầu check-in).
+    // NV có hệ số riêng: ngày nào hệ số > 0 là ngày bắt buộc check-in, vắng trừ đúng hệ số.
+    const value = weights ? (weights[dow] ?? 0) : dow === 0 || dow === 6 ? 0 : 1;
+    if (value <= 0) continue;
     const dateStr = `${year}-${String(month).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-    result.push({ date: dateStr, value: 1 });
+    result.push({ date: dateStr, value });
   }
   return result;
 }

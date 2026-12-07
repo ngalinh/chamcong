@@ -10,6 +10,7 @@ import {
   listWorkingDaysInMonth,
   monthRangeVN,
   parseYearMonth,
+  workdayWeightsForMonth,
 } from "@/lib/workdays";
 import { dateVN } from "@/lib/time";
 import { effectiveWorkShifts } from "@/lib/workHours";
@@ -368,8 +369,9 @@ export async function computePayrollForMonth(
     }
   }
 
-  const workdays = countWorkdaysInMonth(ym.year, ym.month);
-  const workingDaysInMonth = listWorkingDaysInMonth(ym.year, ym.month);
+  const weekdayWeights = workdayWeightsForMonth(employee, monthStr);
+  const workdays = countWorkdaysInMonth(ym.year, ym.month, weekdayWeights);
+  const workingDaysInMonth = listWorkingDaysInMonth(ym.year, ym.month, undefined, weekdayWeights);
   const effectiveSalary =
     employee.salary_pending_month && employee.salary_pending_month <= monthStr
       ? Number(employee.salary_pending ?? 0)

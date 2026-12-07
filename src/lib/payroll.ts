@@ -145,7 +145,7 @@ export type OvertimeEntry = {
 
 export type MissingDay = {
   date: string;        // YYYY-MM-DD
-  dayValue: number;    // 1 cho T2-T6 (post 2026-05). Snapshot cũ có thể còn 0.5 cho T7.
+  dayValue: number;    // 1 cho T2-T6 (post 2026-05), hoặc hệ số riêng của NV. Snapshot cũ có thể còn 0.5 cho T7.
   amount: number;      // dayRate × dayValue
 };
 
