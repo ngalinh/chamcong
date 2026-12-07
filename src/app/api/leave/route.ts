@@ -162,5 +162,70 @@ export async function POST(request: NextRequest) {
     tag: `leave-new-${emp.id}`,
   }).catch((e) => console.error("[push] admin notify failed", e));
 
+  // Báo backup cho đồng nghiệp cùng Kênh Sale (chỉ đơn nghỉ giờ/ngày thật sự —
+  // không áp dụng online_wfh/online_rain vì đó là làm online, không cần backup).
+  if (data.category === "leave_hourly" || data.category === "leave_paid") {
+    notifyChannelPartners(admin, emp, data.category, datesLabel).catch((e) =>
+      console.error("[notify] channel partner failed", e),
+    );
+  }
+
   return NextResponse.json({ ok: true, count: rows.length });
+}
+
+async function notifyChannelPartners(
+  admin: ReturnType<typeof createAdminClient>,
+  emp: { id: string; name: string },
+  category: "leave_hourly" | "leave_paid",
+  datesLabel: string,
+) {
+  const { getChannelPartnerIds } = await import("@/lib/channelPartners");
+  const partners = await getChannelPartnerIds(admin, emp.id);
+  if (partners.size === 0) return;
+
+  const { data: partnerEmps } = await admin
+    .from("employees")
+    .select("id, name, email")
+    .in("id", [...partners.keys()])
+    .eq("is_active", true);
+  if (!partnerEmps?.length) return;
+
+  const { sendPushToEmployee } = await import("@/lib/push");
+  const { sendMail } = await import("@/lib/email");
+  const htmlEscape = (s: string) =>
+    s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+  await Promise.all(
+    partnerEmps.map(async (partner) => {
+      const channelLabel = (partners.get(partner.id) ?? []).join(", ");
+      const title = "🔔 Đồng nghiệp nghỉ — cần backup";
+      const body = `${emp.name}: ${LEAVE_CATEGORIES[category]} — ${datesLabel}. Bạn phụ trách backup kênh ${channelLabel} nhé.`;
+
+      sendPushToEmployee(partner.id, {
+        title,
+        body,
+        url: "/history",
+        tag: `leave-backup-${emp.id}`,
+      }).catch((e) => console.error("[push] partner notify failed", e));
+
+      if (partner.email) {
+        const html = `
+          <div style="font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; color: #111;">
+            <h2 style="margin: 0 0 8px; font-size: 20px;">🔔 Đồng nghiệp nghỉ — cần backup</h2>
+            <p style="color: #555; margin: 0 0 16px;">Xin chào <b>${htmlEscape(partner.name)}</b>,</p>
+            <p style="color: #555; margin: 0 0 20px;"><b>${htmlEscape(emp.name)}</b> vừa gửi đơn xin nghỉ. Bạn là người phụ trách cùng kênh <b>${htmlEscape(channelLabel)}</b> nên cần nắm để backup.</p>
+            <table style="width: 100%; border-collapse: collapse; margin-bottom: 20px; background: #fafafa; border-radius: 8px; overflow: hidden;">
+              <tr><td style="padding: 12px 16px; color: #666; width: 120px;">Loại nghỉ</td><td style="padding: 12px 16px; font-weight: 500;">${htmlEscape(LEAVE_CATEGORIES[category])}</td></tr>
+              <tr style="border-top: 1px solid #eee"><td style="padding: 12px 16px; color: #666;">Thời gian</td><td style="padding: 12px 16px; font-weight: 500;">${htmlEscape(datesLabel)}</td></tr>
+              <tr style="border-top: 1px solid #eee"><td style="padding: 12px 16px; color: #666;">Kênh backup</td><td style="padding: 12px 16px; font-weight: 500;">${htmlEscape(channelLabel)}</td></tr>
+            </table>
+            <p style="color: #999; font-size: 13px; margin: 24px 0 0;">Email tự động — vui lòng không reply.<br/>Chấm công Basso</p>
+          </div>
+        `;
+        sendMail({ to: partner.email, subject: title, html }).catch((e) =>
+          console.error("[email] partner notify failed", e),
+        );
+      }
+    }),
+  );
 }
