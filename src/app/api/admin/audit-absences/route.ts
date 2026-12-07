@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isAdminEmail } from "@/lib/utils";
 import { worksSaturdayMorning } from "@/lib/onlineCheckin";
+import { workdayWeightsForMonth } from "@/lib/workdays";
 
 /**
  * Đối chiếu check-in ↔ leave_requests cho 1 tháng.
@@ -74,7 +75,7 @@ export async function POST(request: NextRequest) {
   // 1. Lấy tất cả nhân viên active (tạo trước hoặc trong tháng)
   const { data: employees } = await admin
     .from("employees")
-    .select("id, name, email, created_at, home_office_id, work_start_time, work_end_time, work_shifts")
+    .select("id, name, email, created_at, home_office_id, work_start_time, work_end_time, work_shifts, workday_weights, workday_weights_from_month")
     .eq("is_active", true);
   if (!employees?.length) return NextResponse.json({ ok: true, created: 0, message: "Không có nhân viên active" });
 
@@ -127,8 +128,11 @@ export async function POST(request: NextRequest) {
     // CN luôn nghỉ. T7: chỉ xét khi áp luật mới (SG làm online sáng T7).
     const skipDay = dow === 0 || (isSat && !useNewRules);
 
-    if (!skipDay && cursor < today) {
+    if (cursor < today) {
       for (const e of employees) {
+        // NV có hệ số ngày công riêng: ngày nào hệ số > 0 là ngày bắt buộc check-in.
+        const weights = workdayWeightsForMonth(e, monthStr);
+        if (weights ? (weights[dow] ?? 0) <= 0 : skipDay) continue;
         // Bỏ qua nếu nhân viên tạo sau ngày này
         if (new Date(e.created_at).toISOString().slice(0, 10) > dateStr) continue;
         const key = `${e.id}|${dateStr}`;
@@ -137,7 +141,7 @@ export async function POST(request: NextRequest) {
         const excused = useNewRules ? leaveRealSet.has(key) : leaveAllSet.has(key);
         if (excused) continue;
 
-        if (isSat) {
+        if (isSat && !weights) {
           // T7 chỉ tính vắng cho NV chi nhánh SG có ca sáng.
           const office = e.home_office_id ? officeMap.get(e.home_office_id) : null;
           if (!office || !worksSaturdayMorning(e, office)) continue;
